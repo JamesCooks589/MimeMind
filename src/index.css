@@ -805,3 +805,70 @@ kbd {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
+
+/* Consent */
+
+.share-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 0.85rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(5, 4, 12, 0.7);
+  backdrop-filter: blur(6px);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 460px;
+  padding: 24px;
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.dialog p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.dialog__list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 0.9rem;
+}
+
+.dialog .btn {
+  align-self: flex-end;
+}
+
+.results__item {
+  grid-template-columns: 1fr auto 4rem auto;
+}
+
+.results__flag {
+  min-width: 6.5rem;
+  justify-content: center;
+}

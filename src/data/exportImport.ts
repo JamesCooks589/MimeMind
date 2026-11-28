@@ -27,16 +27,20 @@ const round = (v: number, dp: number) => {
   return Math.round(v * f) / f
 }
 
+/** Typed arrays → plain rounded number arrays (shared by export files and uploads). */
+export function roundedArrays(c: Pick<StoredClip, 'times' | 'landmarks'>): { times: number[]; landmarks: number[] } {
+  return {
+    times: Array.from(c.times, (t) => round(t, 1)),
+    landmarks: Array.from(c.landmarks, (v) => round(v, 4)),
+  }
+}
+
 export function toExport(clips: readonly StoredClip[]): ClipExport {
   return {
     format: EXPORT_FORMAT,
     version: EXPORT_VERSION,
     exportedAt: new Date().toISOString(),
-    clips: clips.map((c) => ({
-      ...c,
-      times: Array.from(c.times, (t) => round(t, 1)),
-      landmarks: Array.from(c.landmarks, (v) => round(v, 4)),
-    })),
+    clips: clips.map((c) => ({ ...c, ...roundedArrays(c) })),
   }
 }
 
@@ -56,6 +60,8 @@ export function fromExport(json: unknown): StoredClip[] {
     return {
       ...c,
       actionId: c.actionId as ActionId,
+      // Files from before schema 2 have no `confirmed`; those were all record-mode clips.
+      confirmed: c.confirmed ?? 1,
       times: Float32Array.from(c.times),
       landmarks: Float32Array.from(c.landmarks),
     }

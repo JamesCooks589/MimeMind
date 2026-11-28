@@ -72,8 +72,7 @@ Avoided on purpose because they look like an existing action: kayaking (≈ rowi
 
 ## Data collection (play-to-record)
 - **The prompt is the label.** Every round's clip is labelled automatically with its prompt.
-- After a round: "Did I get it?" If not, the player can mark the clip as bad acting (discard) or pick the action they actually did.
-- **Clip trimming**: save the window around the correct guess, or the last few seconds before the end of the round. Non-acting segments (thinking, fidgeting) become `idle` data.
+- **No post-round questions** (decided in milestone 4: "Did I get it?" is redundant, since a correct guess ends the round). Correct → the 3 s before the guess, **confirmed**. Timeout → the last 3 s, **unconfirmed** (kept and uploaded, but not used by the guesser until reviewed in `/lab`). Skipped → nothing. The end of every countdown → unconfirmed `idle`. Optional "Bad acting" button on the results screen deletes a round's clip.
 - **Cold start**: a dev-only "record mode" for seed data. James records about 10 clips per action plus idle before friends play.
 - Storage: IndexedDB (Dexie) locally. Clips queue offline and sync when online.
 - **Sharing (least effort for friends)**: the first time the app opens, a consent screen ("Help me get better at guessing? I save the movement dots of your rounds, never video") with a toggle, on by default and changeable at any time. Opted-in clips upload automatically in the background to Supabase.

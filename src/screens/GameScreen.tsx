@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CameraView } from '../components/CameraView'
+import { ConsentDialog } from '../components/ConsentDialog'
 import { FramingOverlay } from '../components/FramingOverlay'
 import { GuessMeter } from '../components/GuessMeter'
 import { getAction, IDLE_ID, type ActionId } from '../config/actions'
 import { SAMPLE_HZ, WINDOW_FRAMES } from '../config/pipeline'
+import { buildClip, deleteClip, saveClip } from '../data/clips'
+import { useConsent } from '../data/consent'
+import type { StoredClip } from '../data/db'
+import { syncPendingClips } from '../data/sync'
 import {
   createMatch,
   endRound,
@@ -14,9 +19,11 @@ import {
   type Match,
   type RoundOutcome,
 } from '../game/match'
+import { clipsForRound, type CapturedClip } from '../game/roundCapture'
 import { GuessSmoother, type Ranked } from '../game/smoothing'
 import { useGuesser } from '../game/useGuesser'
 import { voice } from '../game/voice'
+import type { PoseSample } from '../ml/clip'
 import { prepareWindow } from '../ml/knnDtw'
 import { latestWindow } from '../ml/resample'
 import { UPPER_BODY } from '../pose/landmarks'
@@ -42,13 +49,17 @@ const IDLE_LIVE: Live = { ranked: [], line: '', tone: 'watching' }
 
 export function GameScreen() {
   const { framing, updateFraming } = useFraming()
-  const { status: guesser, guess } = useGuesser()
+  const { status: guesser, guess, addClips, removeClips } = useGuesser()
+  const { consent, setConsent } = useConsent()
 
   const [mode, setMode] = useState<'lobby' | 'playing'>('lobby')
   const [rounds, setRounds] = useState(MATCH.defaultRounds)
   const [match, setMatchState] = useState<Match | null>(null)
   const [live, setLive] = useState<Live>(IDLE_LIVE)
   const [now, setNow] = useState(() => performance.now())
+  /** Acting clips saved per round (for the optional "bad acting" button), and rounds the player flagged. */
+  const [roundClips, setRoundClips] = useState<Record<number, string[]>>({})
+  const [flagged, setFlagged] = useState<ReadonlySet<number>>(new Set())
 
   const matchRef = useRef<Match | null>(null)
   const bufferRef = useRef(new PoseBuffer())
@@ -56,6 +67,13 @@ export function GameScreen() {
   const lastGuessAt = useRef(0)
   const cooldowns = useRef(new Map<ActionId, number>())
   const lineHoldUntil = useRef(0)
+  /** Everything seen during the current round's countdown and acting phase (for play-to-record). */
+  const roundSamples = useRef<PoseSample[]>([])
+  const aspectRef = useRef(16 / 9)
+  const framingModeRef = useRef(framing.mode)
+  useEffect(() => {
+    framingModeRef.current = framing.mode
+  }, [framing.mode])
 
   const setMatch = useCallback((update: (m: Match | null) => Match | null) => {
     const next = update(matchRef.current)
@@ -63,9 +81,51 @@ export function GameScreen() {
     setMatchState(next)
   }, [])
 
+  /** Play-to-record: store this round's clips locally. Confirmed ones join the guesser immediately. */
+  const saveRoundClips = useCallback(
+    async (captured: CapturedClip[], round: number) => {
+      try {
+        const saved: StoredClip[] = []
+        for (const c of captured) {
+          const clip = buildClip({
+            actionId: c.actionId,
+            source: 'play',
+            framingMode: framingModeRef.current,
+            aspect: aspectRef.current,
+            samples: c.samples,
+            confirmed: c.confirmed,
+            outcome: c.outcome,
+          })
+          await saveClip(clip)
+          saved.push(clip)
+        }
+        addClips(saved.filter((c) => c.confirmed === 1))
+        const acting = saved.filter((c) => c.outcome !== 'intro').map((c) => c.id)
+        if (acting.length) setRoundClips((prev) => ({ ...prev, [round]: acting }))
+      } catch (err) {
+        console.warn('[record] could not save round clips', err) // never let storage problems break the game
+      }
+    },
+    [addClips],
+  )
+
   const finishRound = useCallback(
-    (outcome: RoundOutcome) => setMatch((m) => (m ? endRound(m, outcome, performance.now()) : m)),
-    [setMatch],
+    (outcome: RoundOutcome) => {
+      const m = matchRef.current
+      if (!m || m.phase.kind !== 'acting') return
+      const t = performance.now()
+      const round = m.phase.round
+      const captured = clipsForRound({
+        prompt: m.prompts[round]!,
+        outcome,
+        actingStartT: m.phase.startedAt,
+        endT: t,
+        samples: roundSamples.current,
+      })
+      void saveRoundClips(captured, round)
+      setMatch((mm) => (mm ? endRound(mm, outcome, t) : mm))
+    },
+    [setMatch, saveRoundClips],
   )
 
   /** Applies one guess from the worker to the live display, and ends the round if I got it. */
@@ -102,9 +162,13 @@ export function GameScreen() {
   const handleFrame = useCallback(
     ({ landmarks, timestamp, aspect }: PoseFrame) => {
       updateFraming(landmarks, aspect, timestamp)
+      aspectRef.current = aspect
       if (landmarks) bufferRef.current.push({ t: timestamp, landmarks })
 
       const m = matchRef.current
+      if (landmarks && (m?.phase.kind === 'intro' || m?.phase.kind === 'acting')) {
+        roundSamples.current.push({ t: timestamp, landmarks })
+      }
       if (!m || m.phase.kind !== 'acting' || timestamp - lastGuessAt.current < GUESS_INTERVAL_MS) return
       lastGuessAt.current = timestamp
 
@@ -133,6 +197,7 @@ export function GameScreen() {
     if (!phase) return
     const t = performance.now()
     if (phase.kind === 'intro') {
+      roundSamples.current = []
       const id = setTimeout(() => {
         // Fresh start for the round: forget movement from the countdown and the last round.
         bufferRef.current.clear()
@@ -164,7 +229,19 @@ export function GameScreen() {
     return () => clearInterval(id)
   }, [screen])
 
+  // Upload pending play clips (if sharing is on) when the app opens, when the connection
+  // comes back, and whenever the player leaves the results screen.
+  useEffect(() => {
+    void syncPendingClips()
+    const onOnline = () => void syncPendingClips()
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [])
+
   const startMatch = useCallback(() => {
+    void syncPendingClips()
+    setRoundClips({})
+    setFlagged(new Set())
     setLive(IDLE_LIVE)
     setMatch(() => createMatch(rounds, performance.now()))
     setMode('playing')
@@ -174,11 +251,23 @@ export function GameScreen() {
     if (matchRef.current?.phase.kind === 'acting') finishRound('skipped')
   }, [finishRound])
 
-  const canPlay = guesser.state === 'ready' && framing.ready
+  const flagRound = useCallback(
+    (round: number) => {
+      const ids = roundClips[round]
+      if (!ids) return
+      removeClips(ids)
+      void Promise.all(ids.map(deleteClip))
+      setFlagged((prev) => new Set(prev).add(round))
+    },
+    [roundClips, removeClips],
+  )
+
+  const canPlay = guesser.state === 'ready' && framing.ready && consent !== null
 
   // Keyboard: S skips during a match; Space/Enter starts one from the lobby or results,
   // so you don't have to lean out of the box to reach the mouse.
   useEffect(() => {
+    if (consent === null) return // the consent dialog handles its own keys
     const onKey = (e: KeyboardEvent) => {
       if (screen === 'playing') {
         if (e.key === 's' || e.key === 'S') skip()
@@ -191,7 +280,7 @@ export function GameScreen() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [screen, skip, canPlay, startMatch])
+  }, [screen, skip, canPlay, startMatch, consent])
 
   return (
     <main className="screen">
@@ -234,6 +323,15 @@ export function GameScreen() {
             {guesser.state === 'ready' && !framing.ready && 'Get yourself in the box first.'}
             {canPlay && `Ready. I've studied ${guesser.clips} examples. You act, I guess. ${MATCH.roundMs / 1000} seconds per prompt.`}
           </p>
+          {consent !== null && (
+            <label className="share-toggle">
+              <input type="checkbox" checked={consent} onChange={(e) => {
+                setConsent(e.target.checked)
+                if (e.target.checked) void syncPendingClips()
+              }} />
+              Share the movement dots from my rounds to help improve guessing (never video)
+            </label>
+          )}
         </section>
       )}
 
@@ -242,6 +340,7 @@ export function GameScreen() {
           <h2 className="results__score">
             {totalScore(match)} <span className="muted">points</span>
           </h2>
+          <p className="muted small">Flubbed one? Mark it as bad acting and I won't learn from it.</p>
           <ol className="results__list">
             {match.results.map((r, i) => (
               <li key={i} className={`results__item results__item--${r.outcome}`}>
@@ -250,6 +349,11 @@ export function GameScreen() {
                   {r.outcome === 'correct' ? `read in ${(r.timeMs / 1000).toFixed(1)} s` : r.outcome === 'skipped' ? 'skipped' : 'time ran out'}
                 </span>
                 <strong>{r.points > 0 ? `+${r.points}` : r.points}</strong>
+                {roundClips[i] && (
+                  <button className="btn btn--small results__flag" onClick={() => flagRound(i)} disabled={flagged.has(i)}>
+                    {flagged.has(i) ? 'Removed' : 'Bad acting'}
+                  </button>
+                )}
               </li>
             ))}
           </ol>
@@ -257,12 +361,20 @@ export function GameScreen() {
             <button className="btn btn--primary" onClick={startMatch} disabled={!canPlay}>
               Play again <kbd>Space</kbd>
             </button>
-            <button className="btn" onClick={() => setMode('lobby')}>
+            <button
+              className="btn"
+              onClick={() => {
+                void syncPendingClips()
+                setMode('lobby')
+              }}
+            >
               Change settings
             </button>
           </div>
         </section>
       )}
+
+      {consent === null && <ConsentDialog onChoose={setConsent} />}
     </main>
   )
 }

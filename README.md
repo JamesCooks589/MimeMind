@@ -4,7 +4,7 @@ A charades game in the browser. You get a prompt (a sport), act it out in front 
 
 Everything runs on your device. The webcam video never leaves the browser. Pose detection and my guesses run client-side.
 
-> Status: **Milestone 3**: playable! kNN + DTW guesser and the full game loop. See [PLAN.md](PLAN.md) for the full roadmap.
+> Status: **Milestone 4**: play-to-record. Rounds become training data, with opt-in upload. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Running locally
 
@@ -18,6 +18,8 @@ npm run lint
 npm test         # unit tests (Vitest)
 npm run eval:knn # leave-one-out accuracy of the kNN + DTW guesser on the seed clips
 ```
+
+Uploads are optional. To enable them, create a Supabase project, run [supabase/schema.sql](supabase/schema.sql) in its SQL editor, and copy [.env.example](.env.example) to `.env.local` with your project URL and anon key. Without those, the game works the same and clips stay in the browser.
 
 The browser only allows camera access on `localhost` or over HTTPS.
 
@@ -132,6 +134,23 @@ Raw guesses arrive 5 times a second and are noisy, so the game smooths them ([sr
 - **No nagging.** A wrong guess isn't repeated for 3 seconds.
 
 Each round shows only the prompt label, never instructions on how to act it, because interpreting the prompt is the game. A correct guess scores 100 points plus a speed bonus of up to 100, shrinking to 0 at the 30-second buzzer. Skipping costs 25.
+
+### Play-to-record: every round is training data
+
+The plan's biggest data problem is that 170 clips from one person don't cover how other people act ([first outside playtest](PLAN.md#open-items): a new player's skiing and table tennis weren't recognised). So the game collects data while you play, with **no questions asked**. The prompt *is* the label ([src/game/roundCapture.ts](src/game/roundCapture.ts)):
+
+| Round outcome | Saved | Trusted? |
+|---|---|---|
+| I guessed it | the 3 s before my correct guess | **confirmed**: the movement proved the label, so it joins my examples straight away |
+| Time ran out | the last 3 s | **unconfirmed**: kept and uploaded, but I don't learn from it until it's reviewed |
+| Skipped | nothing from the acting phase | a skip usually means "no idea how to act this" |
+| Every round | the end of the countdown, as `idle` | unconfirmed: people think and fidget while reading the prompt |
+
+Asking "Did I get it?" would be redundant: if I guessed correctly, the round already ended on it. The unconfirmed timeouts matter most. A guesser that only learns from clips it already got right just becomes more confident about what it already knows (confirmation bias). The timeouts are exactly the styles I *can't* read yet, like someone else's skiing. They're also the clips most likely to be junk, so they wait for review in `/lab` instead of going straight in. An optional **Bad acting** button on the results screen lets players remove a round they know they flubbed.
+
+**Sharing** is opt-in on first visit ("Help me get better at guessing? … never video") and can be changed any time in the lobby. Uploads go to a Supabase table ([supabase/schema.sql](supabase/schema.sql)) in the background: when the app opens, when the connection returns, and when you leave the results screen. Uploading only after the results screen leaves time to flag a bad round first. The browser's key is public by design, so the table's row-level security allows **inserts only**: nothing can be read, changed or deleted through the public API, and CHECK constraints reject malformed or oversized payloads. Uploads use plain `fetch` against Supabase's REST API instead of the supabase-js library, because one insert-only POST doesn't justify the dependency.
+
+The local database gained two fields in this milestone (`confirmed` and `outcome`). Dexie's versioned schema upgrades existing databases in place, and a test builds a milestone-2 database and checks every clip survives the upgrade.
 
 ## Project structure
 

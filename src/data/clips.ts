@@ -2,7 +2,7 @@ import type { ActionId } from '../config/actions'
 import type { PoseSample } from '../ml/clip'
 import type { FramingMode } from '../pose/framing'
 import { packSamples, unpackSamples } from './clipCodec'
-import { CLIP_SCHEMA_VERSION, db, type ClipSource, type StoredClip } from './db'
+import { CLIP_SCHEMA_VERSION, db, type ClipOutcome, type ClipSource, type StoredClip } from './db'
 import { getDeviceId } from './device'
 
 export interface NewClip {
@@ -11,16 +11,21 @@ export interface NewClip {
   framingMode: FramingMode
   aspect: number
   samples: readonly PoseSample[]
+  /** Defaults to confirmed (trusted label). */
+  confirmed?: 0 | 1
+  outcome?: ClipOutcome
 }
 
 /** Builds a storable clip from raw samples (doesn't save it). */
-export function buildClip({ actionId, source, framingMode, aspect, samples }: NewClip): StoredClip {
+export function buildClip({ actionId, source, framingMode, aspect, samples, confirmed = 1, outcome }: NewClip): StoredClip {
   const { times, landmarks } = packSamples(samples)
   const durationMs = times.length > 1 ? times[times.length - 1]! : 0
   return {
     id: crypto.randomUUID(),
     actionId,
     source,
+    confirmed,
+    ...(outcome ? { outcome } : {}),
     framingMode,
     createdAt: Date.now(),
     aspect,
@@ -48,9 +53,9 @@ export function clipSamples(clip: StoredClip): PoseSample[] {
   return unpackSamples(clip)
 }
 
-/** Number of stored clips per action. */
+/** Number of record-mode (seed) clips per action. Play clips don't count towards seed targets. */
 export async function countByAction(): Promise<Map<ActionId, number>> {
   const counts = new Map<ActionId, number>()
-  await db.clips.each((c) => counts.set(c.actionId, (counts.get(c.actionId) ?? 0) + 1))
+  await db.clips.where('source').equals('seed').each((c) => counts.set(c.actionId, (counts.get(c.actionId) ?? 0) + 1))
   return counts
 }

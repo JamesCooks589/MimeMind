@@ -3,7 +3,7 @@ import { db, type StoredClip } from '../data/db'
 import { fromExport } from '../data/exportImport'
 import type { Guess } from '../ml/knnDtw'
 import type { Sequence } from '../ml/sequence'
-import type { WorkerRequest, WorkerResponse } from '../ml/guesser.worker'
+import type { GuesserClip, WorkerRequest, WorkerResponse } from '../ml/guesser.worker'
 
 export const SEED_URL = '/seed/seed-clips.json'
 
@@ -49,7 +49,11 @@ export function useGuesser() {
         if (!res.ok) throw new Error(`Couldn't load example clips (${res.status})`)
         const seed = fromExport(await res.json())
         // Clips recorded in this browser join the seed set (new actions work straight away).
-        const local = await db.clips.toArray().catch(() => [] as StoredClip[])
+        // Unconfirmed play clips (timeouts, countdown idle) wait for review instead.
+        const local = await db.clips
+          .filter((c) => c.confirmed !== 0)
+          .toArray()
+          .catch(() => [] as StoredClip[])
         const byId = new Map([...seed, ...local].map((c) => [c.id, c]))
         if (cancelled) return
         const clips = [...byId.values()].map(({ id, actionId, aspect, times, landmarks }) => ({ id, actionId, aspect, times, landmarks }))
@@ -78,5 +82,14 @@ export function useGuesser() {
     })
   }, [])
 
-  return { status, guess }
+  const addClips = useCallback((clips: GuesserClip[]) => {
+    const slim = clips.map(({ id, actionId, aspect, times, landmarks }) => ({ id, actionId, aspect, times, landmarks }))
+    workerRef.current?.postMessage({ type: 'add', clips: slim } satisfies WorkerRequest)
+  }, [])
+
+  const removeClips = useCallback((ids: string[]) => {
+    workerRef.current?.postMessage({ type: 'remove', ids } satisfies WorkerRequest)
+  }, [])
+
+  return { status, guess, addClips, removeClips }
 }
