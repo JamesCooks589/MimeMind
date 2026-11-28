@@ -4,7 +4,7 @@ A charades game in the browser. You get a prompt (a sport), act it out in front 
 
 Everything runs on your device. The webcam video never leaves the browser. Pose detection and my guesses run client-side.
 
-> Status: **Milestone 2**: record mode for building the seed dataset. See [PLAN.md](PLAN.md) for the full roadmap.
+> Status: **Milestone 3**: playable! kNN + DTW guesser and the full game loop. See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Running locally
 
@@ -16,6 +16,7 @@ npm run dev      # http://localhost:5173
 npm run build    # type-check + production build into dist/
 npm run lint
 npm test         # unit tests (Vitest)
+npm run eval:knn # leave-one-out accuracy of the kNN + DTW guesser on the seed clips
 ```
 
 The browser only allows camera access on `localhost` or over HTTPS.
@@ -79,9 +80,58 @@ Design choices:
 - **Export/import as JSON.** Each browser and each site keeps its own separate storage, so `localhost` and the live site can't see each other's clips. Export writes a portable JSON file, with positions rounded to 4 decimals (≈0.1 px at 720p), and import merges a file back in, skipping clips it already has. That covers backups, moving seed data between machines, and friends sending their clips by hand.
 - **Quality check on review.** The replay shows the capture rate and how many joints were missing. Clips where the shoulders were never seen can't be kept, because they can't be normalised.
 
-### Guessing model
+### Guessing model, stage 1: kNN + DTW
 
-_Coming in milestones 3+._ The plan is staged: kNN + Dynamic Time Warping first, then a 1D CNN trained in the browser, then per-player personalisation, then a GRU comparison. Each stage will be explained here as it ships.
+The plan is staged: kNN + Dynamic Time Warping first, then a 1D CNN trained in the browser, then per-player personalisation, then a GRU comparison. Stage 1 needs no training at all. It guesses by comparing your movement against recorded examples. That got the game playable with only 170 seed clips.
+
+**The idea in one line:** "your last 2 seconds look most like these examples, which were boxing, so you're probably boxing."
+
+**How it works** ([src/ml/knnDtw.ts](src/ml/knnDtw.ts), [src/ml/dtw.ts](src/ml/dtw.ts)):
+
+1. **Templates.** Every seed clip is cut into overlapping 2-second windows (one every 0.5 s), the same length the live game looks at. Each window is normalised as described above. Each one also gets a **mirrored** copy (x flipped, left/right joints swapped), so my right-handed tennis serve also matches a left-handed player. 170 clips become about 1,050 templates.
+2. **DTW distance.** Two people rarely act at the same speed. Comparing frame 10 with frame 10 would line up the wrong moments. Dynamic Time Warping finds the best alignment: it builds a grid comparing every frame of one sequence with every frame of the other, then finds the cheapest path through it, letting either sequence "wait" so a slow punch can line up with a fast one. Two speed-ups:
+   - **Sakoe-Chiba band:** frames more than 0.4 s apart are never matched. It's faster, and it rules out nonsense alignments.
+   - **15 Hz:** DTW compares every other frame, which is 4× less work. Mime movements are slow enough that nothing is lost.
+3. **Joint weights.** Each frame comparison is a weighted average of joint distances, in shoulder widths: wrists ×1.5, elbows ×1, head and shoulders ×0.5. The Pose model's 3 hand points are left out, because they're noisy and mostly repeat the wrist (see the palm test). Joints missing in either frame are skipped.
+4. **k-nearest neighbours.** The live window is compared against every template. Each action's score is the average distance of its **2 closest clips**. Only the best window per clip counts, so one clip's overlapping windows can't outvote the others. A softmax turns distances into probabilities: closer means likelier.
+5. **Idle shortcut.** If your wrists and elbows are barely moving (motion energy below 0.25 shoulder widths per second), the answer is "idle" straight away, without running DTW.
+
+**Results** (leave-one-out on the 170 seed clips, all recorded by one person: each clip is guessed using all the *other* clips as examples):
+
+| | |
+|---|---|
+| Accuracy (16 classes, 526 windows) | **88.8%** (89.5% with the idle shortcut) |
+| Perfect | archery, rowing, golf swing, darts, F1 driving |
+| Weakest | skiing 70% (confused with idle), fishing 77%, cricket bowling 77% (confused with archery), idle 77% (mistaken for darts and jump rope, the two smallest movements) |
+| Time per guess | ~11 ms in Node for ~1,050 DTW comparisons |
+
+This number is optimistic. Every clip comes from the same person, so it measures "can I recognise *this* person doing it again", not a stranger. Real accuracy will be measured with friends' data in milestone 5.
+
+**A confound I checked for.** Six actions happened to be recorded only at 30 fps (daylight), and the other nine plus idle only at 15 fps (evening). A model could cheat by learning "smooth-looking clip, so it's one of those nine". To test this, I converted the 30 fps clips to 15 fps (dropping every other frame) and re-ran the evaluation: 93.7% before vs 93.2% after. So the guesser isn't relying on frame rate. Comparing at 15 Hz helps, because every clip ends up at the same effective rate.
+
+**A speed lesson.** The first version took 40 ms per guess. Profiling pointed at `Math.hypot`, which is much slower in V8 than `Math.sqrt(dx*dx + dy*dy)`. Swapping it in brought the time down to 11.6 ms, with identical results. The guesser also runs in a **Web Worker** (a background thread), so comparisons never compete with the camera feed.
+
+Reproduce with `npm run eval:knn`.
+
+### From guesses to the game
+
+Raw guesses arrive 5 times a second and are noisy, so the game smooths them ([src/game/smoothing.ts](src/game/smoothing.ts)):
+- **Averaging** over the last 4 guesses (~0.8 s), so one odd window can't flip the answer.
+- **Committing** only when an action has a smoothed probability of at least 35% *and* has been top two times in a row. Below that, a probability above 20% shows as a hunch ("I sense… archery?").
+
+  These bars came from measurement, not guesswork. The first version used 55%, and in play the hunch was often right well before it committed. The evaluation script now checks calibration: if I only commit above a confidence level, how often am I right, and how often do I commit?
+
+  | Commit when p ≥ | Windows committed | Right when committed |
+  |---|---|---|
+  | 0.20 | 95% | 95.5% |
+  | **0.35** | **81%** | **98.3%** |
+  | 0.55 | 55% | 98.8% |
+
+  Above about 0.3, accuracy barely changes, while waiting for a higher bar just makes me hesitate. When the top guess is right, its typical confidence is 0.64; when it's wrong, it's 0.23.
+- **Idle is never announced.** It just means "not acting yet".
+- **No nagging.** A wrong guess isn't repeated for 3 seconds.
+
+Each round shows only the prompt label, never instructions on how to act it, because interpreting the prompt is the game. A correct guess scores 100 points plus a speed bonus of up to 100, shrinking to 0 at the 30-second buzzer. Skipping costs 25.
 
 ## Project structure
 
@@ -90,11 +140,13 @@ src/
   config/actions.ts   # single source of truth for actions (id, name, prompt, category)
   config/pipeline.ts  # sample rate, window length and gap settings
   pose/               # MediaPipe setup, webcam, pose loop, framing check, skeleton drawing
-  ml/                 # resampling, normalisation (model input pipeline)
+  ml/                 # resampling, normalisation, DTW, kNN guesser (+ Web Worker)
   data/               # IndexedDB (Dexie), clip storage format, export/import
-  components/         # shared UI (CameraView, FramingOverlay, ClipPreview)
-  screens/            # app screens
-scripts/              # build helpers (copy MediaPipe WASM)
+  game/               # match flow and scoring, guess smoothing, voice lines
+  components/         # shared UI (CameraView, FramingOverlay, ClipPreview, GuessMeter)
+  screens/            # Game (/), Record (/record, dev), Framing check (/framing, dev)
+scripts/              # build helpers, kNN evaluation
+public/seed/          # seed clips bundled with the app
 public/models/        # pose model file
 ```
 
