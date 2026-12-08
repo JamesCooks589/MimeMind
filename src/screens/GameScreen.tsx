@@ -264,7 +264,22 @@ export function GameScreen() {
     [roundClips, removeClips],
   )
 
-  const canPlay = guesser.state === 'ready' && framing.ready && consent !== null
+  // Play can be pressed from anywhere (e.g. leaning in to the keyboard); the match itself
+  // only starts once the player is properly in the box.
+  const [waiting, setWaiting] = useState(false)
+  const canPlay = guesser.state === 'ready' && consent !== null
+  const requestStart = useCallback(() => {
+    if (framing.ready) startMatch()
+    else setWaiting(true)
+  }, [framing.ready, startMatch])
+  useEffect(() => {
+    if (!waiting || !framing.ready) return
+    const id = setTimeout(() => {
+      setWaiting(false)
+      startMatch()
+    }, 0)
+    return () => clearTimeout(id)
+  }, [waiting, framing.ready, startMatch])
 
   // Keyboard: S skips during a match; Space/Enter starts one from the lobby or results,
   // so you don't have to lean out of the box to reach the mouse.
@@ -275,14 +290,15 @@ export function GameScreen() {
         if (e.key === 's' || e.key === 'S') skip()
         return
       }
+      if (e.key === 'Escape') setWaiting(false)
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault() // stops a focused button also "clicking" and starting twice
-        if (canPlay) startMatch()
+        if (canPlay) requestStart()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [screen, skip, canPlay, startMatch, consent])
+  }, [screen, skip, canPlay, requestStart, consent])
 
   return (
     <main className="screen">
@@ -299,7 +315,18 @@ export function GameScreen() {
           if (webcam.state === 'starting') return <p className="notice">Waking up your camera…</p>
           if (pose.state === 'error') return <p className="notice notice--error">{pose.message}</p>
           if (pose.state === 'loading') return <p className="notice">Tuning in to your movements…</p>
-          if (screen !== 'playing' || !match) return <FramingOverlay framing={framing} />
+          if (screen !== 'playing' || !match)
+            return (
+              <>
+                <FramingOverlay framing={framing} />
+                {waiting && (
+                  <div className="hud__center">
+                    <p className="hud__kicker">Ready when you are</p>
+                    <p className="hud__prompt">Step into the box and we'll begin.</p>
+                  </div>
+                )}
+              </>
+            )
           return <MatchHud match={match} live={live} now={now} onSkip={skip} />
         }}
       </CameraView>
@@ -326,14 +353,20 @@ export function GameScreen() {
               ))}
             </div>
           </div>
-          <button className="btn btn--primary btn--big" onClick={startMatch} disabled={!canPlay}>
-            Play <kbd>Space</kbd>
-          </button>
+          {waiting ? (
+            <button className="btn btn--big" onClick={() => setWaiting(false)}>
+              Cancel <kbd>Esc</kbd>
+            </button>
+          ) : (
+            <button className="btn btn--primary btn--big" onClick={requestStart} disabled={!canPlay}>
+              Play <kbd>Space</kbd>
+            </button>
+          )}
           <p className="muted small">
             {guesser.state === 'loading' && 'Loading my memories…'}
             {guesser.state === 'error' && `Something went wrong: ${guesser.message}`}
-            {guesser.state === 'ready' && !framing.ready && 'Get yourself in the box first.'}
-            {canPlay && `Ready. I've studied ${guesser.clips} examples. You act, I guess. ${roundMs / 1000} seconds per prompt.`}
+            {waiting && "Waiting for you to step back into the box. I'll start the countdown as soon as you're in."}
+            {canPlay && !waiting && `Ready. I've studied ${guesser.clips} examples. You act, I guess. ${roundMs / 1000} seconds per prompt.`}
           </p>
           <a className="teach-link" href="/teach">
             New here? <strong>Teach me your moves</strong> (under 10 minutes) and I'll read you much better.
@@ -373,13 +406,14 @@ export function GameScreen() {
             ))}
           </ol>
           <div className="panel__row">
-            <button className="btn btn--primary" onClick={startMatch} disabled={!canPlay}>
-              Play again <kbd>Space</kbd>
+            <button className="btn btn--primary" onClick={requestStart} disabled={!canPlay || waiting}>
+              {waiting ? 'Step into the box…' : <>Play again <kbd>Space</kbd></>}
             </button>
             <button
               className="btn"
               onClick={() => {
                 void syncPendingClips()
+                setWaiting(false)
                 setMode('lobby')
               }}
             >
