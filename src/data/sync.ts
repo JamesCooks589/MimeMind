@@ -3,7 +3,7 @@ import { db, type StoredClip } from './db'
 import { roundedArrays } from './exportImport'
 
 /**
- * Uploads play clips to Supabase in the background.
+ * Uploads play and teach clips to Supabase in the background.
  *
  * It uses Supabase's REST API (PostgREST) with plain fetch instead of the
  * supabase-js library: insert-only uploads need one POST, so the dependency
@@ -30,6 +30,7 @@ export function toRow(c: StoredClip) {
     source: c.source,
     confirmed: c.confirmed === 1,
     outcome: c.outcome ?? null,
+    variant: c.variant ?? null,
     framing_mode: c.framingMode,
     aspect: c.aspect,
     capture_fps: c.captureFps,
@@ -65,7 +66,8 @@ export function syncPendingClips(): Promise<number> {
 
 async function doSync(): Promise<number> {
   if (!syncConfigured || readConsent() !== true || !navigator.onLine) return 0
-  const pending = await db.clips.where('synced').equals(0).filter((c) => c.source === 'play').toArray()
+  // Players' own clips only. My record-mode seed clips already ship with the app.
+  const pending = await db.clips.where('synced').equals(0).filter((c) => c.source === 'play' || c.source === 'teach').toArray()
   let uploaded = 0
   const quota = uploadsToday()
 

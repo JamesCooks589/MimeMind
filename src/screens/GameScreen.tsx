@@ -54,6 +54,7 @@ export function GameScreen() {
 
   const [mode, setMode] = useState<'lobby' | 'playing'>('lobby')
   const [rounds, setRounds] = useState(MATCH.defaultRounds)
+  const [roundMs, setRoundMs] = useState(MATCH.defaultRoundMs)
   const [match, setMatchState] = useState<Match | null>(null)
   const [live, setLive] = useState<Live>(IDLE_LIVE)
   const [now, setNow] = useState(() => performance.now())
@@ -210,7 +211,8 @@ export function GameScreen() {
       return () => clearTimeout(id)
     }
     if (phase.kind === 'acting') {
-      const id = setTimeout(() => finishRound('timeout'), phase.startedAt + MATCH.roundMs - t)
+      const length = matchRef.current?.roundMs ?? MATCH.defaultRoundMs
+      const id = setTimeout(() => finishRound('timeout'), phase.startedAt + length - t)
       return () => clearTimeout(id)
     }
     if (phase.kind === 'roundEnd') {
@@ -243,9 +245,9 @@ export function GameScreen() {
     setRoundClips({})
     setFlagged(new Set())
     setLive(IDLE_LIVE)
-    setMatch(() => createMatch(rounds, performance.now()))
+    setMatch(() => createMatch(rounds, performance.now(), { roundMs }))
     setMode('playing')
-  }, [rounds, setMatch])
+  }, [rounds, roundMs, setMatch])
 
   const skip = useCallback(() => {
     if (matchRef.current?.phase.kind === 'acting') finishRound('skipped')
@@ -314,6 +316,16 @@ export function GameScreen() {
               ))}
             </div>
           </div>
+          <div className="panel__row">
+            <span className="panel__label">Seconds</span>
+            <div className="segmented" role="radiogroup" aria-label="Seconds per prompt">
+              {MATCH.roundOptionsMs.map((ms) => (
+                <button key={ms} role="radio" aria-checked={ms === roundMs} className={ms === roundMs ? 'is-active' : ''} onClick={() => setRoundMs(ms)}>
+                  {ms / 1000}
+                </button>
+              ))}
+            </div>
+          </div>
           <button className="btn btn--primary btn--big" onClick={startMatch} disabled={!canPlay}>
             Play <kbd>Space</kbd>
           </button>
@@ -321,8 +333,11 @@ export function GameScreen() {
             {guesser.state === 'loading' && 'Loading my memories…'}
             {guesser.state === 'error' && `Something went wrong: ${guesser.message}`}
             {guesser.state === 'ready' && !framing.ready && 'Get yourself in the box first.'}
-            {canPlay && `Ready. I've studied ${guesser.clips} examples. You act, I guess. ${MATCH.roundMs / 1000} seconds per prompt.`}
+            {canPlay && `Ready. I've studied ${guesser.clips} examples. You act, I guess. ${roundMs / 1000} seconds per prompt.`}
           </p>
+          <a className="teach-link" href="/teach">
+            New here? <strong>Teach me your moves</strong> (under 10 minutes) and I'll read you much better.
+          </a>
           {consent !== null && (
             <label className="share-toggle">
               <input type="checkbox" checked={consent} onChange={(e) => {
@@ -429,7 +444,7 @@ function MatchHud({ match, live, now, onSkip }: { match: Match; live: Live; now:
         <strong>{prompt.prompt}</strong>
       </div>
       <div className="hud__timer" aria-label={`${Math.ceil(remaining / 1000)} seconds left`}>
-        <div style={{ width: `${(remaining / match.roundMs) * 100}%` }} className={remaining < 8000 ? 'is-low' : ''} />
+        <div style={{ width: `${(remaining / match.roundMs) * 100}%` }} className={remaining < match.roundMs * 0.25 ? 'is-low' : ''} />
       </div>
       <div className="hud__bottom">
         <div className="hud__guess">

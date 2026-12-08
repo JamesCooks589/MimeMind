@@ -872,3 +872,64 @@ kbd {
   min-width: 6.5rem;
   justify-content: center;
 }
+
+/* Teach mode */
+
+.panel h2 {
+  margin: 0;
+}
+
+.panel p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.teach__progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.teach__progress div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 300ms ease-out;
+}
+
+.teach__prompt {
+  font-size: clamp(1.8rem, 5vw, 2.6rem);
+  font-weight: 800;
+}
+
+.teach__twist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(180, 140, 255, 0.12);
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+.teach-link {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.teach-link strong {
+  color: var(--accent);
+}
+
+.teach-link:hover strong {
+  text-decoration: underline;
+}
+
+a.btn {
+  text-decoration: none;
+}

@@ -2,7 +2,7 @@ import type { ActionId } from '../config/actions'
 import type { PoseSample } from '../ml/clip'
 import type { FramingMode } from '../pose/framing'
 import { packSamples, unpackSamples } from './clipCodec'
-import { CLIP_SCHEMA_VERSION, db, type ClipOutcome, type ClipSource, type StoredClip } from './db'
+import { CLIP_SCHEMA_VERSION, db, type ClipOutcome, type ClipSource, type ClipVariant, type StoredClip } from './db'
 import { getDeviceId } from './device'
 
 export interface NewClip {
@@ -14,10 +14,11 @@ export interface NewClip {
   /** Defaults to confirmed (trusted label). */
   confirmed?: 0 | 1
   outcome?: ClipOutcome
+  variant?: ClipVariant
 }
 
 /** Builds a storable clip from raw samples (doesn't save it). */
-export function buildClip({ actionId, source, framingMode, aspect, samples, confirmed = 1, outcome }: NewClip): StoredClip {
+export function buildClip({ actionId, source, framingMode, aspect, samples, confirmed = 1, outcome, variant }: NewClip): StoredClip {
   const { times, landmarks } = packSamples(samples)
   const durationMs = times.length > 1 ? times[times.length - 1]! : 0
   return {
@@ -26,6 +27,7 @@ export function buildClip({ actionId, source, framingMode, aspect, samples, conf
     source,
     confirmed,
     ...(outcome ? { outcome } : {}),
+    ...(variant ? { variant } : {}),
     framingMode,
     createdAt: Date.now(),
     aspect,

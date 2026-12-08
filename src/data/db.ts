@@ -5,7 +5,11 @@ import type { FramingMode } from '../pose/framing'
 /** Bump when the stored clip format changes in a way old readers can't handle. */
 export const CLIP_SCHEMA_VERSION = 2
 
-export type ClipSource = 'seed' | 'play'
+/** seed = my record mode; play = a game round; teach = a player's guided "Teach me" session. */
+export type ClipSource = 'seed' | 'play' | 'teach'
+
+/** Optional twist asked for in teach mode, so its effect can be analysed later. */
+export type ClipVariant = 'standing' | 'turn_left' | 'turn_right' | 'other_hand'
 
 /** How the game round ended, for clips captured during play. */
 export type ClipOutcome = 'correct' | 'timeout' | 'intro'
@@ -25,6 +29,8 @@ export interface StoredClip {
   confirmed: 0 | 1
   /** For play clips: which part of the round this came from. */
   outcome?: ClipOutcome
+  /** For teach clips: the twist the player accepted, if any. */
+  variant?: ClipVariant
   framingMode: FramingMode
   /** Date.now() when recorded. */
   createdAt: number

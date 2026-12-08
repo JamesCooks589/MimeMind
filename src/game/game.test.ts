@@ -28,7 +28,7 @@ describe('pickPrompts', () => {
 
 describe('match flow', () => {
   it('runs intro → acting → round end → next round → finished', () => {
-    let m = createMatch(3, 0)
+    let m = createMatch(3, 0, { roundMs: 30_000 })
     expect(m.phase.kind).toBe('intro')
     m = startActing(m, 3_000)
     m = endRound(m, 'correct', 9_000) // 6 s in → 100 + 80
@@ -38,9 +38,17 @@ describe('match flow', () => {
     m = endRound(startActing(m, 14_500), 'skipped', 16_000)
     m = endRound(startActing(nextRound(m, 18_500), 21_500), 'timeout', 60_000)
     expect(m.results.map((r) => r.outcome)).toEqual(['correct', 'skipped', 'timeout'])
-    expect(m.results[2]!.timeMs).toBe(MATCH.roundMs) // capped at the round length
+    expect(m.results[2]!.timeMs).toBe(30_000) // capped at the round length
     expect(nextRound(m, 70_000).phase.kind).toBe('finished')
     expect(totalScore(m)).toBe(180 - 25)
+  })
+
+  it('uses the chosen round length, defaulting to 20 s', () => {
+    expect(createMatch(3, 0).roundMs).toBe(MATCH.defaultRoundMs)
+    expect(createMatch(3, 0, { roundMs: 15_000 }).roundMs).toBe(15_000)
+    // Speed bonus scales with the round: 7.5 s into a 15 s round = half the bonus.
+    const m = endRound(startActing(createMatch(3, 0, { roundMs: 15_000 }), 3_000), 'correct', 10_500)
+    expect(m.results[0]!.points).toBe(150)
   })
 
   it('ignores out-of-order events', () => {

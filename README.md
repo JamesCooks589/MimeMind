@@ -133,7 +133,7 @@ Raw guesses arrive 5 times a second and are noisy, so the game smooths them ([sr
 - **Idle is never announced.** It just means "not acting yet".
 - **No nagging.** A wrong guess isn't repeated for 3 seconds.
 
-Each round shows only the prompt label, never instructions on how to act it, because interpreting the prompt is the game. A correct guess scores 100 points plus a speed bonus of up to 100, shrinking to 0 at the 30-second buzzer. Skipping costs 25.
+Each round shows only the prompt label, never instructions on how to act it, because interpreting the prompt is the game. Rounds last 15, 20 or 30 seconds (chosen in the lobby, default 20: while I can only read some players, a long fruitless round is frustrating). A correct guess scores 100 points plus a speed bonus of up to 100, shrinking to 0 at the buzzer. Skipping costs 25.
 
 ### Play-to-record: every round is training data
 
@@ -147,6 +147,17 @@ The plan's biggest data problem is that 170 clips from one person don't cover ho
 | Every round | the end of the countdown, as `idle` | unconfirmed: people think and fidget while reading the prompt |
 
 Asking "Did I get it?" would be redundant: if I guessed correctly, the round already ended on it. The unconfirmed timeouts matter most. A guesser that only learns from clips it already got right just becomes more confident about what it already knows (confirmation bias). The timeouts are exactly the styles I *can't* read yet, like someone else's skiing. They're also the clips most likely to be junk, so they wait for review in `/lab` instead of going straight in. An optional **Bad acting** button on the results screen lets players remove a round they know they flubbed.
+
+### Teach me mode: friends record too
+
+Play data has a blind spot: it's skewed towards what I can already read, and only covers the prompts a player happened to get. So players can also do a short guided session at `/teach` (linked from the lobby): every action, 3 takes each plus 3 idle takes, in random order, about 7 minutes ([src/teach/plan.ts](src/teach/plan.ts)).
+
+- **Prompt only, no hint text**, so I learn *their* interpretation instead of a copy of mine.
+- **The first take of each action is always plain**, to capture their natural version first.
+- **Optional variety challenges**: later takes may ask them to stand up, turn left or right, or use their other hand. "Other hand" is only suggested for actions with a lead side (archery, darts…), never for symmetric ones like rowing. Players can switch challenges off, or skip any single one, and each clip records which twist was used, so its effect can be measured.
+- **The labels are trusted** (the player chose the action), so teach clips join the player's own guesser straight away and upload like play clips.
+
+The suggested order for each new player: **one cold match** (the honest "stranger" test), **Teach me**, then **another match** (the before/after shows how much personal examples help). With several people's teach clips, the honest metric becomes possible: *leave-one-person-out*, where the guesser is tested on someone whose clips it has never seen.
 
 **Sharing** is opt-in on first visit ("Help me get better at guessing? … never video") and can be changed any time in the lobby. Uploads go to a Supabase table ([supabase/schema.sql](supabase/schema.sql)) in the background: when the app opens, when the connection returns, and when you leave the results screen. Uploading only after the results screen leaves time to flag a bad round first. The browser's key is public by design, so the table's row-level security allows **inserts only**: nothing can be read, changed or deleted through the public API, and CHECK constraints reject malformed or oversized payloads. Uploads use plain `fetch` against Supabase's REST API instead of the supabase-js library, because one insert-only POST doesn't justify the dependency.
 

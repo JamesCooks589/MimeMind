@@ -121,6 +121,7 @@ src/
 | 2 | Record mode + seed data | Dev record screen; clips saved to IndexedDB; seed dataset recorded (about 10 per action plus idle) |
 | 3 | kNN/DTW + game loop | Playable: match length, prompts, 30 s timer, live guesses with smoothing, scoring, skip |
 | 4 | Play-to-record + upload | Post-round feedback, clip trimming, consent screen, Supabase sync queue |
+| 4b | Teach me mode | Guided /teach session for players: 3 takes per action, prompt only, optional twists (stand, turn, other hand), trusted labels, uploaded |
 | 5 | Friends playtest | Link shared, data collected, failure cases noted |
 | 6 | `/lab` + 1D CNN | In-browser training with live charts; trained model shipped and used in the game |
 | 7 | Personalisation | CNN embeddings + kNN on calibration clips; full calibration warm-up flow |

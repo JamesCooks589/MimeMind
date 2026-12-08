@@ -4,7 +4,9 @@ export const MATCH = {
   minRounds: 3,
   maxRounds: 10,
   defaultRounds: 5,
-  roundMs: 30_000,
+  /** Round lengths offered in the lobby. Shorter rounds hurt less while I can't read everyone yet. */
+  roundOptionsMs: [15_000, 20_000, 30_000],
+  defaultRoundMs: 20_000,
   /** Prompt shown with a countdown before acting starts. */
   introMs: 3_000,
   /** How long the round result stays up. */
@@ -53,10 +55,14 @@ export function pickPrompts(rounds: number, random: () => number = Math.random):
   return ids.slice(0, Math.min(rounds, ids.length))
 }
 
-export function createMatch(rounds: number, now: number, random?: () => number): Match {
+export function createMatch(
+  rounds: number,
+  now: number,
+  { roundMs = MATCH.defaultRoundMs, random }: { roundMs?: number; random?: () => number } = {},
+): Match {
   return {
     prompts: pickPrompts(rounds, random),
-    roundMs: MATCH.roundMs,
+    roundMs,
     results: [],
     phase: { kind: 'intro', round: 0, until: now + MATCH.introMs },
   }

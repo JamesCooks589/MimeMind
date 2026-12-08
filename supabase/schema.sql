@@ -1,5 +1,7 @@
 -- MimeMind: table for uploaded play clips.
 -- Run once in the Supabase dashboard: SQL Editor → New query → paste → Run.
+-- (This is the full, current schema for a fresh project. Existing projects
+-- apply the numbered migration files instead, e.g. 002_teach_mode.sql.)
 --
 -- Security model: the browser uses the public "anon" key, so anyone could call
 -- this API. Row-level security therefore allows INSERT only. Nobody can read,
@@ -10,9 +12,10 @@ create table if not exists public.clips (
   id              uuid primary key,
   device_id       uuid not null,
   action_id       text not null check (action_id ~ '^[a-z0-9_]{1,40}$'),
-  source          text not null check (source in ('seed', 'play')),
+  source          text not null constraint clips_source_check check (source in ('seed', 'play', 'teach')),
   confirmed       boolean not null,
   outcome         text check (outcome in ('correct', 'timeout', 'intro')),
+  variant         text check (variant in ('standing', 'turn_left', 'turn_right', 'other_hand')),
   framing_mode    text not null check (framing_mode in ('sitting', 'standing')),
   aspect          real not null check (aspect between 0.3 and 4),
   capture_fps     real not null check (capture_fps between 0 and 120),
